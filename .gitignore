@@ -1,0 +1,11 @@
+.env
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+venv/
+.venv/
+chroma_data/
+*.egg-info/
+.DS_Store
+emails_commands.json

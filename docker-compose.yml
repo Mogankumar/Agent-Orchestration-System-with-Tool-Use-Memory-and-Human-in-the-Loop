@@ -1,0 +1,96 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Agent Orchestration System — Full Docker Compose
+#
+# SERVICES:
+#   api      → FastAPI orchestration API (port 8000)
+#   redis    → Working memory + approval queue + traces (port 6379)
+#   postgres → LangGraph checkpointer + persistent state (port 5432)
+#   chroma   → Long-term semantic memory (port 8001)
+#
+# START:
+#   docker-compose up --build
+#
+# DEMO:
+#   docker-compose up -d          # start all services in background
+#   docker-compose exec api python demo/demo_scenario.py
+#
+# STOP:
+#   docker-compose down
+#
+# RESET (clear all data):
+#   docker-compose down -v        # -v removes named volumes
+# ─────────────────────────────────────────────────────────────────────────────
+
+services:
+
+  # ── FastAPI Orchestration API ───────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    environment:
+      - USE_OLLAMA=${USE_OLLAMA:-true}
+      - OLLAMA_BASE_URL=${OLLAMA_BASE_URL:-http://host.docker.internal:11434/v1}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - OPENAI_API_KEY=${OPENAI_API_KEY:-}
+      - REDIS_URL=redis://redis:6379
+      - POSTGRES_URL=postgresql://postgres:password@postgres:5432/agent_orchestration
+      - CHROMA_PATH=/chroma_data
+      - CHROMA_IN_MEMORY=false
+      - TOKENIZERS_PARALLELISM=false
+    volumes:
+      - chroma_data:/chroma_data    # ChromaDB persists here
+      - ./:/app                     # Mount source for hot reload
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+    command: uvicorn api.main:app --host 0.0.0.0 --port 8000 --reload
+
+  # ── Redis — Working Memory + Queue + Traces ─────────────────────────────────
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes   # Persist to disk
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  # ── PostgreSQL — LangGraph Checkpointer ────────────────────────────────────
+  postgres:
+    image: postgres:16-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: password
+      POSTGRES_DB: agent_orchestration
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+# ── Named Volumes ─────────────────────────────────────────────────────────────
+volumes:
+  redis_data:
+    driver: local
+  postgres_data:
+    driver: local
+  chroma_data:
+    driver: local
